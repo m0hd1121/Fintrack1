@@ -141,52 +141,7 @@ struct EmailReviewQueueView: View {
 
                 Section {
                     ForEach(pendingItems, id: \.id) { item in
-                        let isChecked = selectedIDs.contains(item.id)
-                        HStack(spacing: FTSpacing.md) {
-                            if isSelecting {
-                                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3)
-                                    .foregroundStyle(isChecked ? FTColor.accent : FTColor.textMuted)
-                                    .accessibilityHidden(true)
-                            }
-                            PendingEmailRow(item: item, accountName: accountName(for: item),
-                                        loanName: loanName(for: item),
-                                        needsLoan: needsLoanChoice(item))
-                        }
-                            .contentShape(.rect)
-                            .onTapGesture {
-                                if isSelecting { toggleSelection(item) } else { editingItem = item }
-                            }
-                            // While selecting, a tap must only check the row —
-                            // an accidental swipe shouldn't approve or reject it.
-                            .swipeActions(edge: .leading, allowsFullSwipe: !isSelecting) {
-                                if !isSelecting {
-                                    Button { approve(item) } label: {
-                                        Label("Approve", systemImage: "checkmark")
-                                    }
-                                    .tint(FTColor.income)
-                                }
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: !isSelecting) {
-                                if !isSelecting {
-                                    Button(role: .destructive) { reject(item) } label: {
-                                        Label("Reject", systemImage: "xmark")
-                                    }
-                                }
-                            }
-                            // Swipes are invisible until discovered; long-press
-                            // offers the same actions.
-                            .contextMenu {
-                                if !isSelecting {
-                                    Button { approve(item) } label: { Label("Approve", systemImage: "checkmark") }
-                                    Button { editingItem = item } label: { Label("Edit", systemImage: "pencil") }
-                                    Button(role: .destructive) { reject(item) } label: { Label("Reject", systemImage: "xmark") }
-                                }
-                            }
-                            .accessibilityAddTraits(isSelecting && isChecked ? [.isSelected] : [])
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 4, leading: FTSpacing.screen, bottom: 4, trailing: FTSpacing.screen))
+                        pendingRow(item)
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 2) {
@@ -335,6 +290,62 @@ struct EmailReviewQueueView: View {
                 onApprove: { shares in approve(item, lentShares: shares, fromSheet: true) }
             )
         }
+    }
+
+    private func pendingRowContent(_ item: PendingEmailTransaction, isChecked: Bool) -> some View {
+        HStack(spacing: FTSpacing.md) {
+            if isSelecting {
+                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isChecked ? FTColor.accent : FTColor.textMuted)
+                    .accessibilityHidden(true)
+            }
+            PendingEmailRow(
+                item: item,
+                accountName: accountName(for: item),
+                loanName: loanName(for: item),
+                needsLoan: needsLoanChoice(item)
+            )
+        }
+    }
+
+    private func pendingRow(_ item: PendingEmailTransaction) -> some View {
+        let isChecked = selectedIDs.contains(item.id)
+        return pendingRowContent(item, isChecked: isChecked)
+            .contentShape(.rect)
+            .onTapGesture {
+                if isSelecting { toggleSelection(item) } else { editingItem = item }
+            }
+            // While selecting, a tap must only check the row —
+            // an accidental swipe shouldn't approve or reject it.
+            .swipeActions(edge: .leading, allowsFullSwipe: !isSelecting) {
+                if !isSelecting {
+                    Button { approve(item) } label: {
+                        Label("Approve", systemImage: "checkmark")
+                    }
+                    .tint(FTColor.income)
+                }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: !isSelecting) {
+                if !isSelecting {
+                    Button(role: .destructive) { reject(item) } label: {
+                        Label("Reject", systemImage: "xmark")
+                    }
+                }
+            }
+            // Swipes are invisible until discovered; long-press
+            // offers the same actions.
+            .contextMenu {
+                if !isSelecting {
+                    Button { approve(item) } label: { Label("Approve", systemImage: "checkmark") }
+                    Button { editingItem = item } label: { Label("Edit", systemImage: "pencil") }
+                    Button(role: .destructive) { reject(item) } label: { Label("Reject", systemImage: "xmark") }
+                }
+            }
+            .accessibilityAddTraits(isSelecting && isChecked ? [.isSelected] : [])
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: FTSpacing.screen, bottom: 4, trailing: FTSpacing.screen))
     }
 
     private func reviewedRow(_ item: PendingEmailTransaction) -> some View {
