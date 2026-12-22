@@ -909,6 +909,8 @@ struct TransactionDetailView: View {
     @Environment(AppState.self) private var appState
     let transaction: Transaction
     @State private var showingEdit = false
+    @State private var showingInstallment = false
+    private let ccStore = CreditCardAccountStore.shared
 
     private var tint: Color { Color.fromString(transaction.category.color) }
 
@@ -1019,6 +1021,13 @@ struct TransactionDetailView: View {
                             }
                         }
                         .background(FTColor.bgElevated, in: .rect(cornerRadius: FTRadius.md))
+
+                        // Credit Card Easy Installment (EPP)
+                        if let ccAccount = transaction.account,
+                           ccAccount.type == .creditCard,
+                           transaction.type == .expense {
+                            creditCardInstallmentCard(account: ccAccount)
+                        }
 
                         // Split items
                         if transaction.isSplit {
@@ -1149,7 +1158,51 @@ struct TransactionDetailView: View {
             .sheet(isPresented: $showingEdit) {
                 AddTransactionView(editingTransaction: transaction)
             }
+            .sheet(isPresented: $showingInstallment) {
+                if let ccAccount = transaction.account, ccAccount.type == .creditCard {
+                    CreditCardInstallmentSheet(account: ccAccount, transaction: transaction)
+                }
+            }
         }
+    }
+
+    private func creditCardInstallmentCard(account: Account) -> some View {
+        let plan = ccStore.installmentPlan(for: transaction.id, accountId: account.id)
+        return VStack(alignment: .leading, spacing: FTSpacing.sm) {
+            HStack {
+                Text("EASY INSTALLMENT (EPP)")
+                    .font(.ftLabel).tracking(1.4).fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(FTColor.textSecondary)
+                Spacer()
+                Button(plan == nil ? "Convert" : "Manage") {
+                    showingInstallment = true
+                }
+                .font(.ftCallout)
+                .foregroundStyle(FTColor.accent)
+            }
+
+            if let plan {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(plan.monthlyInstallment.formatted(as: transaction.currency))/mo · \(plan.months) months")
+                            .font(.ftBodySemibold)
+                            .foregroundStyle(FTColor.textPrimary)
+                        Text("1x fee \(plan.oneTimeFeePercent.asPercentage(decimals: 2)) (\(plan.oneTimeFeeAmount.formatted(as: transaction.currency))) · Monthly \(plan.monthlyFeePercent.asPercentage(decimals: 2))")
+                            .font(.ftCaption)
+                            .foregroundStyle(FTColor.textSecondary)
+                    }
+                    Spacer()
+                    BadgeView(text: "\(plan.paidMonths)/\(plan.months)", color: FTColor.accent)
+                }
+            } else {
+                Text("Split this credit card purchase into monthly installments with optional one-time and monthly percentage fees.")
+                    .font(.ftCaption)
+                    .foregroundStyle(FTColor.textSecondary)
+            }
+        }
+        .padding(FTSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(FTColor.bgElevated, in: .rect(cornerRadius: FTRadius.md))
     }
 
     private func detailRow(label: String, value: String, icon: String) -> some View {

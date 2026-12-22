@@ -78,6 +78,14 @@ struct AccountDetailView: View {
     private var accountColor: Color { Color.fromString(account.color) }
 
     var body: some View {
+        if account.type == .creditCard {
+            CreditCardAccountDetailView(account: account)
+        } else {
+            standardAccountDetailBody
+        }
+    }
+
+    private var standardAccountDetailBody: some View {
         NavigationStack {
             List {
                 // Header

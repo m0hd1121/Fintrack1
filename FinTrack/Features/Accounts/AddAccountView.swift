@@ -28,6 +28,8 @@ struct AddAccountView: View {
     @State private var walletProvider: WalletProvider = .applePay
     @State private var retirementType = "Pension"
     @State private var sharedMembersText = ""   // comma-separated emails
+    @State private var creditLimit = ""
+    @State private var statementDay = 1
 
     private let colors = ["blue", "green", "purple", "orange", "red", "teal", "indigo", "pink"]
     private let popularBanks = ["Emirates NBD", "ADCB", "FAB", "Mashreq", "HSBC", "Citi", "DIB",
@@ -166,7 +168,8 @@ struct AddAccountView: View {
                             Divider().opacity(0.4)
 
                             HStack(spacing: FTSpacing.md) {
-                                Text("Balance").font(.ftBody).foregroundStyle(FTColor.textSecondary)
+                                Text(accountType == .creditCard ? "Current Outstanding" : "Balance")
+                                    .font(.ftBody).foregroundStyle(FTColor.textSecondary)
                                 Spacer()
                                 Text(currency).font(.ftBody).foregroundStyle(FTColor.textMuted)
                                 AmountTextField("0.00", text: $balance, font: .ftBodySemibold)
@@ -178,11 +181,49 @@ struct AddAccountView: View {
                         .padding(.horizontal, FTSpacing.lg)
                         .ftGlass(FTRadius.md)
 
+                        // Credit Card Limit & Statement Cycle
+                        if accountType == .creditCard {
+                            VStack(spacing: 0) {
+                                HStack(spacing: FTSpacing.md) {
+                                    Text("Credit Limit").font(.ftBody).foregroundStyle(FTColor.textSecondary)
+                                    Spacer()
+                                    Text(currency).font(.ftBody).foregroundStyle(FTColor.textMuted)
+                                    AmountTextField("0.00", text: $creditLimit, font: .ftBodySemibold)
+                                        .foregroundStyle(FTColor.textPrimary)
+                                        .frame(maxWidth: 120)
+                                }
+                                .padding(.vertical, 13)
+
+                                Divider().opacity(0.4)
+
+                                Menu {
+                                    Picker("Statement Day", selection: $statementDay) {
+                                        ForEach(1...28, id: \.self) { day in
+                                            Text("Day \(day)").tag(day)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: FTSpacing.md) {
+                                        Text("Statement Day").font(.ftBody).foregroundStyle(FTColor.textSecondary)
+                                        Spacer()
+                                        Text("Day \(statementDay) of month")
+                                            .font(.ftBodySemibold).foregroundStyle(FTColor.textPrimary)
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(FTColor.textMuted)
+                                    }
+                                    .padding(.vertical, 13)
+                                }
+                            }
+                            .padding(.horizontal, FTSpacing.lg)
+                            .ftGlass(FTRadius.md)
+                        }
+
                         // Account Number
                         if accountType != .cash {
                             VStack(spacing: 0) {
                                 HStack(spacing: FTSpacing.md) {
-                                    Text("Account Number").font(.ftBody).foregroundStyle(FTColor.textSecondary)
+                                    Text(accountType == .creditCard ? "Card Number" : "Account Number")
+                                        .font(.ftBody).foregroundStyle(FTColor.textSecondary)
                                     Spacer()
                                     TextField("Last 4 digits (optional)", text: $accountNumber)
                                         .keyboardType(.numberPad)
@@ -195,28 +236,30 @@ struct AddAccountView: View {
                             .ftGlass(FTRadius.md)
                         }
 
-                        // Minimum Balance
-                        VStack(spacing: 0) {
-                            Toggle(isOn: $minimumBalanceEnabled) {
-                                Text("Minimum Balance").font(.ftBody).foregroundStyle(FTColor.textPrimary)
-                            }
-                            .tint(FTColor.accent)
-                            .padding(.vertical, 13)
-
-                            if minimumBalanceEnabled {
-                                Divider().opacity(0.4)
-                                HStack(spacing: FTSpacing.md) {
-                                    Text("Amount (\(currency))").font(.ftBody).foregroundStyle(FTColor.textSecondary)
-                                    Spacer()
-                                    AmountTextField("0.00", text: $minimumBalance, font: .ftBodySemibold)
-                                        .foregroundStyle(FTColor.textPrimary)
-                                        .frame(maxWidth: 120)
+                        // Minimum Balance (non-credit-card accounts only)
+                        if accountType != .creditCard {
+                            VStack(spacing: 0) {
+                                Toggle(isOn: $minimumBalanceEnabled) {
+                                    Text("Minimum Balance").font(.ftBody).foregroundStyle(FTColor.textPrimary)
                                 }
+                                .tint(FTColor.accent)
                                 .padding(.vertical, 13)
+
+                                if minimumBalanceEnabled {
+                                    Divider().opacity(0.4)
+                                    HStack(spacing: FTSpacing.md) {
+                                        Text("Amount (\(currency))").font(.ftBody).foregroundStyle(FTColor.textSecondary)
+                                        Spacer()
+                                        AmountTextField("0.00", text: $minimumBalance, font: .ftBodySemibold)
+                                            .foregroundStyle(FTColor.textPrimary)
+                                            .frame(maxWidth: 120)
+                                    }
+                                    .padding(.vertical, 13)
+                                }
                             }
+                            .padding(.horizontal, FTSpacing.lg)
+                            .ftGlass(FTRadius.md)
                         }
-                        .padding(.horizontal, FTSpacing.lg)
-                        .ftGlass(FTRadius.md)
 
                         // Color
                         VStack(alignment: .leading, spacing: FTSpacing.sm) {
@@ -343,7 +386,8 @@ struct AddAccountView: View {
         if let custom = acc.customBankName { customBankName = custom }
         accountType = acc.type
         currency = acc.currency
-        balance = acc.balance != 0 ? AmountTextField.format(String(format: "%.2f", acc.balance)) : ""
+        let displayBalance = acc.type == .creditCard ? abs(acc.balance) : acc.balance
+        balance = displayBalance != 0 ? AmountTextField.format(String(format: "%.2f", displayBalance)) : ""
         accountNumber = acc.accountNumber ?? ""
         selectedColor = acc.color
         notes = acc.notes ?? ""
@@ -355,6 +399,11 @@ struct AddAccountView: View {
         if let wp = acc.walletProvider, let p = WalletProvider(rawValue: wp) { walletProvider = p }
         if let rt = acc.retirementType { retirementType = rt }
         sharedMembersText = acc.sharedMembers.joined(separator: ", ")
+        if acc.type == .creditCard {
+            let profile = CreditCardAccountStore.shared.profile(for: acc.id)
+            creditLimit = profile.creditLimit > 0 ? AmountTextField.format(String(format: "%.2f", profile.creditLimit)) : ""
+            statementDay = profile.statementDay
+        }
     }
 
     private func save() {
@@ -368,12 +417,17 @@ struct AddAccountView: View {
             bankLabel = isOtherBank ? "Other" : selectedBank
             customLabel = isOtherBank ? customBankName : nil
         }
-        let balanceVal = AmountTextField.double(from: balance)
+        let rawBalance = AmountTextField.double(from: balance)
+        // For credit cards, spending reduces `balance` (negative = owed), so a
+        // positive "Current Outstanding" entry is stored as `-abs(rawBalance)`.
+        let balanceVal = accountType == .creditCard ? (rawBalance > 0 ? -rawBalance : rawBalance) : rawBalance
+        let limitVal = AmountTextField.double(from: creditLimit)
         let members = sharedMembersText
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
 
+        let savedAccountId: UUID
         if let acc = editingAccount {
             acc.name = name
             acc.bankName = bankLabel
@@ -391,9 +445,10 @@ struct AddAccountView: View {
             acc.retirementType = accountType == .retirement ? retirementType : nil
             acc.sharedMembers = members
             acc.notes = notes.isEmpty ? nil : notes
-            acc.minimumBalanceEnabled = minimumBalanceEnabled
-            acc.minimumBalance = AmountTextField.double(from: minimumBalance)
+            acc.minimumBalanceEnabled = accountType == .creditCard ? false : minimumBalanceEnabled
+            acc.minimumBalance = accountType == .creditCard ? 0 : AmountTextField.double(from: minimumBalance)
             acc.updatedAt = Date()
+            savedAccountId = acc.id
         } else {
             let account = Account(
                 name: name,
@@ -412,10 +467,18 @@ struct AddAccountView: View {
                 retirementType: accountType == .retirement ? retirementType : nil,
                 sharedMembers: members,
                 notes: notes.isEmpty ? nil : notes,
-                minimumBalanceEnabled: minimumBalanceEnabled,
-                minimumBalance: AmountTextField.double(from: minimumBalance)
+                minimumBalanceEnabled: accountType == .creditCard ? false : minimumBalanceEnabled,
+                minimumBalance: accountType == .creditCard ? 0 : AmountTextField.double(from: minimumBalance)
             )
             context.insert(account)
+            savedAccountId = account.id
+        }
+        if accountType == .creditCard {
+            CreditCardAccountStore.shared.updateLimitAndCycle(
+                for: savedAccountId,
+                creditLimit: limitVal,
+                statementDay: statementDay
+            )
         }
         try? context.save()
         didSubmit = true   // a second tap during the dismiss animation can't save twice

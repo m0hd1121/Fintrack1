@@ -60,6 +60,7 @@ struct FinTrackBackup: Codable {
     var insurancePolicies: [InsurancePolicyDTO]?
     var customCategories: [CustomCategoryDTO]?
     var documentAttachments: [DocumentAttachmentDTO]?
+    var creditCardAccountProfiles: [CreditCardAccountProfile]?
 
     static let currentVersion = 8
 }
@@ -417,6 +418,7 @@ final class DataTransferService {
         backup.insurancePolicies  = (try context.fetch(FetchDescriptor<InsurancePolicy>())).map(\.backupDTO)
         backup.customCategories   = (try context.fetch(FetchDescriptor<CustomCategory>())).map(\.backupDTO)
         backup.documentAttachments = (try context.fetch(FetchDescriptor<DocumentAttachment>())).map(\.backupDTO)
+        backup.creditCardAccountProfiles = CreditCardAccountStore.shared.allProfiles()
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -633,6 +635,9 @@ final class DataTransferService {
         if mode == .replace {
             if let dto = backup.userProfile  { context.insert(dto.toModel()) }
             if let dto = backup.appSettings  { context.insert(dto.toModel()) }
+            CreditCardAccountStore.shared.restoreProfiles(backup.creditCardAccountProfiles ?? [], replaceExisting: true)
+        } else if let profiles = backup.creditCardAccountProfiles, !profiles.isEmpty {
+            CreditCardAccountStore.shared.restoreProfiles(profiles, replaceExisting: false)
         }
 
         try context.save()

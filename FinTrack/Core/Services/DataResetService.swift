@@ -119,6 +119,7 @@ enum DataResetService {
         SMSIngestService.clearReceived()
         ApplePayIngestService.clearReceived()
         PendingLoanLinkStore.prune(keeping: [])
+        CreditCardAccountStore.shared.clearAll()
         _ = NavigationRequestStore.consume()
         // Queued Siri/SMS/Apple Pay items not yet drained into the app.
         _ = WidgetDataService.shared.dequeuePendingTransactions()

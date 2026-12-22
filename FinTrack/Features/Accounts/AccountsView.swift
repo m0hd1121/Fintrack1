@@ -570,6 +570,7 @@ struct AccountsView: View {
                                 Button(role: .destructive) {
                                     confirmDelete(account.name,
                                                   message: "This also deletes the account's \(account.transactions.count) transaction(s). Archive it instead to keep its history.") {
+                                        CreditCardAccountStore.shared.removeProfile(for: account.id)
                                         context.delete(account); try? context.save()
                                     }
                                 } label: { Label("Delete", systemImage: "trash") }
@@ -746,8 +747,94 @@ struct AccountsView: View {
 struct AccountRow: View {
     let account: Account; let baseCurrency: String
     @Environment(CurrencyService.self) private var currencyService
+    private let ccStore = CreditCardAccountStore.shared
 
     var body: some View {
+        if account.type == .creditCard {
+            creditCardAccountRow
+        } else {
+            standardAccountRow
+        }
+    }
+
+    private var creditCardAccountRow: some View {
+        let profile = ccStore.profile(for: account.id)
+        let metrics = ccStore.metrics(for: account)
+        let barColor: Color = metrics.utilization > 0.75
+            ? FTColor.expense
+            : metrics.utilization > 0.45 ? FTColor.gold : FTColor.accent
+        let subtitleText: String = {
+            let bank = account.effectiveBankName.isEmpty ? account.type.rawValue : account.effectiveBankName
+            if let num = account.accountNumber, !num.isEmpty {
+                return "\(bank) · ••\(num.suffix(4))"
+            }
+            return bank
+        }()
+
+        return VStack(alignment: .leading, spacing: FTSpacing.sm) {
+            HStack(spacing: FTSpacing.md) {
+                FTIconTile(symbol: account.icon, tint: Color.fromString(account.color))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(account.name)
+                        .font(.ftBodySemibold)
+                        .foregroundStyle(FTColor.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(subtitleText)
+                            .font(.ftCaption)
+                            .foregroundStyle(FTColor.textSecondary)
+                            .lineLimit(1)
+                        if let stmt = profile.latestStatement {
+                            let days = stmt.daysUntilDue()
+                            let dueText = days < 0 ? "Overdue \(abs(days))d" : (days == 0 ? "Due today" : "Due in \(days)d")
+                            let dueColor = days <= 5 ? FTColor.expense : FTColor.gold
+                            BadgeView(text: dueText, color: dueColor)
+                        }
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(metrics.totalOutstanding.formatted(as: account.currency))
+                        .font(.ftBodySemibold)
+                        .foregroundStyle(metrics.totalOutstanding > 0 ? FTColor.expense : FTColor.income)
+                    Text("Outstanding")
+                        .font(.ftCaption)
+                        .foregroundStyle(FTColor.textMuted)
+                }
+            }
+
+            if metrics.creditLimit > 0 {
+                VStack(spacing: 5) {
+                    FTProgressBar(
+                        value: metrics.utilization,
+                        color: barColor,
+                        height: 7,
+                        accessibilityTitle: "Credit utilization"
+                    )
+                    HStack {
+                        HStack(spacing: 4) {
+                            Text("Available")
+                                .font(.ftCaption)
+                                .foregroundStyle(FTColor.textSecondary)
+                            Text(metrics.availableBalance.formatted(as: account.currency))
+                                .font(.ftCaption.weight(.semibold))
+                                .foregroundStyle(FTColor.income)
+                        }
+                        Spacer()
+                        Text("Limit \(metrics.creditLimit.formatted(as: account.currency))")
+                            .font(.ftCaption)
+                            .foregroundStyle(FTColor.textSecondary)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "\(account.name), credit card, total outstanding \(metrics.totalOutstanding.formatted(as: account.currency)), available \(metrics.availableBalance.formatted(as: account.currency)), credit limit \(metrics.creditLimit.formatted(as: account.currency))"
+        )
+    }
+
+    private var standardAccountRow: some View {
         HStack(spacing: FTSpacing.md) {
             FTIconTile(symbol: account.icon, tint: Color.fromString(account.color))
             VStack(alignment: .leading, spacing: 2) {
