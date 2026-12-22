@@ -10,12 +10,19 @@ struct AddAccountView: View {
     @Environment(CurrencyService.self) private var currencyService
 
     var editingAccount: Account? = nil
+    var initialType: AccountType = .current
 
     @State private var name = ""
     @State private var selectedBank = "Emirates NBD"
     @State private var customBankName = ""
-    @State private var accountType: AccountType = .current
+    @State private var accountType: AccountType
     @State private var currency = "AED"
+
+    init(editingAccount: Account? = nil, initialType: AccountType = .current) {
+        self.editingAccount = editingAccount
+        self.initialType = initialType
+        _accountType = State(initialValue: editingAccount?.type ?? initialType)
+    }
     @State private var balance = ""
     @State private var accountNumber = ""
     @State private var selectedColor = "blue"

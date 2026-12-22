@@ -366,7 +366,18 @@ final class CreditCardAccountStore {
             remainingAvoid = max(stmt.amountToAvoidCharges - paymentsSinceStmt, 0)
             remainingMin = max(stmt.minimumAmountDue - paymentsSinceStmt, 0)
         } else {
-            let ledgerOwed = account.balance < 0 ? abs(account.balance) : 0
+            // FinTrack expenses subtract from `balance` (negative = owed), while
+            // older versions of AddAccountView only accepted positive opening
+            // balances. If there are no transactions yet and balance > 0, treat
+            // it as the opening outstanding amount rather than zero.
+            let ledgerOwed: Double
+            if account.balance < 0 {
+                ledgerOwed = abs(account.balance)
+            } else if account.transactions.isEmpty && account.balance > 0 {
+                ledgerOwed = account.balance
+            } else {
+                ledgerOwed = 0
+            }
             let planFees = activePlans.reduce(0.0) { sum, pair in
                 let (tx, plan) = pair
                 return sum + fx.convert(plan.totalFees, from: tx.currency, to: account.currency)
@@ -385,6 +396,84 @@ final class CreditCardAccountStore {
 
         return CreditCardAccountMetrics(
             creditLimit: p.creditLimit,
+            totalOutstanding: totalOutstanding,
+            availableBalance: available,
+            utilization: util,
+            statementRemaining: statementRemaining,
+            unbilledSpend: unbilledSpend,
+            unbilledInstallmentFees: unbilledFees,
+            paymentsSinceStatement: paymentsSinceStmt,
+            remainingToAvoidCharges: remainingAvoid,
+            remainingMinimumDue: remainingMin,
+            activeInstallmentCount: activePlans.count,
+            monthlyInstallmentCommitment: monthlyEppCommit
+        )
+    }
+
+    /// Computes Credit Limit, Total Outstanding, Available Balance, and
+    /// statement-driven payment details for legacy standalone `CreditCard`
+    /// records (created via `AddCreditCardView`), keeping full parity with
+    /// `Account(type: .creditCard)`.
+    func metrics(for card: CreditCard, matchingTransactions: [Transaction] = []) -> CreditCardAccountMetrics {
+        let p = profile(for: card.id)
+        let fx = CurrencyService.shared
+        let cal = Calendar.current
+
+        let effectiveLimit = p.creditLimit > 0 ? p.creditLimit : card.creditLimit
+        let posted = matchingTransactions.filter { !$0.isPending && !$0.isScheduled }
+        let byId = Dictionary(uniqueKeysWithValues: matchingTransactions.map { ($0.id, $0) })
+
+        let activePlans: [(Transaction, CreditCardInstallmentPlan)] = p.installmentPlans.values.compactMap { plan in
+            guard let tx = byId[plan.transactionId], tx.type == .expense else { return nil }
+            return (tx, plan)
+        }
+        let monthlyEppCommit = activePlans.reduce(0.0) { sum, pair in
+            sum + (pair.1.remainingMonths > 0 ? pair.1.monthlyInstallment : 0)
+        }
+
+        let totalOutstanding: Double
+        let statementRemaining: Double
+        let unbilledSpend: Double
+        let unbilledFees: Double
+        let paymentsSinceStmt: Double
+        let remainingAvoid: Double
+        let remainingMin: Double
+
+        if let stmt = p.latestStatement {
+            let stmtDayStart = cal.startOfDay(for: stmt.statementDate)
+            unbilledSpend = posted
+                .filter { $0.type == .expense && cal.startOfDay(for: $0.date) > stmtDayStart }
+                .reduce(0.0) { $0 + fx.convert($1.amount, from: $1.currency, to: card.currency) }
+            paymentsSinceStmt = posted
+                .filter { ($0.type == .income || $0.type == .transfer) && cal.startOfDay(for: $0.date) >= stmtDayStart }
+                .reduce(0.0) { $0 + fx.convert($1.amount, from: $1.currency, to: card.currency) }
+            unbilledFees = activePlans.reduce(0.0) { sum, pair in
+                let (tx, plan) = pair
+                guard cal.startOfDay(for: tx.date) > stmtDayStart else { return sum }
+                return sum + fx.convert(plan.totalFees, from: tx.currency, to: card.currency)
+            }
+            statementRemaining = max(stmt.outstandingAsPerStatement - paymentsSinceStmt, 0)
+            totalOutstanding = max(statementRemaining + unbilledSpend + unbilledFees, 0)
+            remainingAvoid = max(stmt.amountToAvoidCharges - paymentsSinceStmt, 0)
+            remainingMin = max(stmt.minimumAmountDue - paymentsSinceStmt, 0)
+        } else {
+            let planFees = activePlans.reduce(0.0) { sum, pair in
+                sum + fx.convert(pair.1.totalFees, from: pair.0.currency, to: card.currency)
+            }
+            statementRemaining = card.outstandingBalance
+            unbilledSpend = 0
+            unbilledFees = planFees
+            paymentsSinceStmt = 0
+            totalOutstanding = max(card.outstandingBalance + planFees, 0)
+            remainingAvoid = card.outstandingBalance
+            remainingMin = card.minimumPayment
+        }
+
+        let available = max(effectiveLimit - totalOutstanding, 0)
+        let util = effectiveLimit > 0 ? totalOutstanding / effectiveLimit : 0
+
+        return CreditCardAccountMetrics(
+            creditLimit: effectiveLimit,
             totalOutstanding: totalOutstanding,
             availableBalance: available,
             utilization: util,

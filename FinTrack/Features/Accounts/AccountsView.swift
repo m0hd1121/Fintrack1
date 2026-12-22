@@ -36,21 +36,49 @@ struct AccountsView: View {
     @Query(filter: #Predicate<DigitalAsset> { $0.isArchived == false }) private var digitalAssets: [DigitalAsset]
 
     @State private var tab = 0
-    @State private var showingAddAccount = false
-    @State private var showingAddCreditCard = false
-    @State private var showingAddInvestment = false
-    @State private var showingAddCrypto = false
-    @State private var showingAddGold = false
-    @State private var showingAddGiftCard = false
-    @State private var showingAddLoyalty = false
-    @State private var selectedAccount: Account? = nil
+    /// Single item-driven sheet — avoids SwiftUI dropping sheet presentations
+    /// when many `.sheet` modifiers are chained on the same `NavigationStack`.
+    @State private var activeSheet: AccountsSheet? = nil
 
-    // Edit sheets
-    @State private var editingInvestment: Investment? = nil
-    @State private var editingCrypto: CryptoHolding? = nil
-    @State private var editingGold: GoldHolding? = nil
-    @State private var editingGiftCard: GiftCard? = nil
-    @State private var editingLoyalty: LoyaltyProgram? = nil
+    private enum AccountsSheet: Identifiable {
+        case addAccount
+        case addCreditCardAccount
+        case addInvestment
+        case addCrypto
+        case addGold
+        case addGiftCard
+        case addLoyalty
+        case accountDetail(Account)
+        case creditCardDetail(CreditCard)
+        case editInvestment(Investment)
+        case editCrypto(CryptoHolding)
+        case editGold(GoldHolding)
+        case editGiftCard(GiftCard)
+        case editLoyalty(LoyaltyProgram)
+        case netWorth
+        case notifications
+
+        var id: String {
+            switch self {
+            case .addAccount:                 return "addAccount"
+            case .addCreditCardAccount:       return "addCreditCardAccount"
+            case .addInvestment:              return "addInvestment"
+            case .addCrypto:                  return "addCrypto"
+            case .addGold:                    return "addGold"
+            case .addGiftCard:                return "addGiftCard"
+            case .addLoyalty:                 return "addLoyalty"
+            case .accountDetail(let acc):     return "acc-\(acc.id.uuidString)"
+            case .creditCardDetail(let card): return "cc-\(card.id.uuidString)"
+            case .editInvestment(let inv):    return "inv-\(inv.id.uuidString)"
+            case .editCrypto(let h):          return "crypto-\(h.id.uuidString)"
+            case .editGold(let h):            return "gold-\(h.id.uuidString)"
+            case .editGiftCard(let c):        return "gift-\(c.id.uuidString)"
+            case .editLoyalty(let p):         return "loyalty-\(p.id.uuidString)"
+            case .netWorth:                   return "netWorth"
+            case .notifications:              return "notifications"
+            }
+        }
+    }
 
     // Module destinations (relocated from Dashboard). A single item-driven
     // navigationDestination — NOT one .navigationDestination(isPresented:) per
@@ -59,8 +87,6 @@ struct AccountsView: View {
     // (main-thread spin → freeze) and often fails to push at all. One item
     // binding has exactly one active destination at a time.
     @State private var moduleRoute: ModuleRoute? = nil
-    @State private var showingNetWorth = false
-    @State private var showingNotifications = false
     /// Every delete here goes through one confirmation; the context-menu
     /// deletes used to fire immediately (an account delete cascades to all of
     /// its transactions).
@@ -254,19 +280,26 @@ struct AccountsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { FTBackdrop() }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showingAddAccount) { AddAccountView() }
-            .sheet(isPresented: $showingAddCreditCard) { AddCreditCardView() }
-            .sheet(isPresented: $showingAddInvestment) { AddInvestmentView() }
-            .sheet(isPresented: $showingAddCrypto) { AddCryptoView() }
-            .sheet(isPresented: $showingAddGold) { AddGoldHoldingView() }
-            .sheet(isPresented: $showingAddGiftCard) { AddGiftCardView() }
-            .sheet(isPresented: $showingAddLoyalty) { AddLoyaltyProgramView() }
-            .sheet(item: $selectedAccount) { acc in AccountDetailView(account: acc) }
-            .sheet(item: $editingInvestment) { inv in EditInvestmentView(investment: inv) }
-            .sheet(item: $editingCrypto) { h in EditCryptoView(holding: h) }
-            .sheet(item: $editingGold) { h in EditGoldHoldingView(holding: h) }
-            .sheet(item: $editingGiftCard) { c in EditGiftCardView(card: c) }
-            .sheet(item: $editingLoyalty) { p in EditLoyaltyProgramView(program: p) }
+            .sheet(item: $activeSheet) { sheet in
+                switch sheet {
+                case .addAccount:                 AddAccountView()
+                case .addCreditCardAccount:       AddAccountView(initialType: .creditCard)
+                case .addInvestment:              AddInvestmentView()
+                case .addCrypto:                  AddCryptoView()
+                case .addGold:                    AddGoldHoldingView()
+                case .addGiftCard:                AddGiftCardView()
+                case .addLoyalty:                 AddLoyaltyProgramView()
+                case .accountDetail(let acc):     AccountDetailView(account: acc)
+                case .creditCardDetail(let card): CreditCardModelDetailView(card: card)
+                case .editInvestment(let inv):    EditInvestmentView(investment: inv)
+                case .editCrypto(let h):          EditCryptoView(holding: h)
+                case .editGold(let h):            EditGoldHoldingView(holding: h)
+                case .editGiftCard(let c):        EditGiftCardView(card: c)
+                case .editLoyalty(let p):         EditLoyaltyProgramView(program: p)
+                case .netWorth:                   NetWorthDashboardView()
+                case .notifications:              NotificationSettingsView()
+                }
+            }
             .navigationDestination(item: $moduleRoute) { route in
                 switch route {
                 case .income:            IncomeManagementView()
@@ -276,7 +309,6 @@ struct AccountsView: View {
                 case .debt:              DebtManagementView()
                 }
             }
-            .sheet(isPresented: $showingNetWorth) { NetWorthDashboardView() }
             .confirmationDialog(pendingDeletion?.title ?? "Delete?",
                                 isPresented: Binding(get: { pendingDeletion != nil },
                                                      set: { if !$0 { pendingDeletion = nil } }),
@@ -287,7 +319,6 @@ struct AccountsView: View {
             } message: { pending in
                 Text(pending.message)
             }
-            .sheet(isPresented: $showingNotifications) { NotificationSettingsView() }
             // Tapping the Accounts tab pops any pushed module screen back here.
             .onChange(of: appState.popToRootTick) { moduleRoute = nil }
             .task(id: ledgerKey) { recomputeLedgerValues() }
@@ -303,7 +334,7 @@ struct AccountsView: View {
                 .font(.ftTitle)
                 .foregroundStyle(FTColor.textPrimary)
             Spacer()
-            Button { showingNotifications = true } label: {
+            Button { activeSheet = .notifications } label: {
                 Image(systemName: "bell.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(FTColor.accent)
@@ -319,7 +350,7 @@ struct AccountsView: View {
     private var netWorthHero: some View {
         let isNegative = netWorth < 0
 
-        return Button { showingNetWorth = true } label: {
+        return Button { activeSheet = .netWorth } label: {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text("TOTAL NET WORTH")
@@ -562,31 +593,40 @@ struct AccountsView: View {
             } else {
                 VStack(spacing: FTSpacing.sm) {
                     ForEach(visibleAccounts) { account in
-                        rowCard { AccountRow(account: account, baseCurrency: baseCurrency) }
-                            .contentShape(Rectangle())
-                            .onTapGesture { selectedAccount = account }
-                            .contextMenu {
-                                Button { selectedAccount = account } label: { Label("View", systemImage: "eye") }
-                                Button(role: .destructive) {
-                                    confirmDelete(account.name,
-                                                  message: "This also deletes the account's \(account.transactions.count) transaction(s). Archive it instead to keep its history.") {
-                                        CreditCardAccountStore.shared.removeProfile(for: account.id)
-                                        context.delete(account); try? context.save()
-                                    }
-                                } label: { Label("Delete", systemImage: "trash") }
-                                Button {
-                                    account.isArchived = true; try? context.save()
-                                } label: { Label("Archive", systemImage: "archivebox") }
-                            }
+                        Button { activeSheet = .accountDetail(account) } label: {
+                            rowCard { AccountRow(account: account, baseCurrency: baseCurrency) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { activeSheet = .accountDetail(account) } label: { Label("View", systemImage: "eye") }
+                            Button(role: .destructive) {
+                                confirmDelete(account.name,
+                                              message: "This also deletes the account's \(account.transactions.count) transaction(s). Archive it instead to keep its history.") {
+                                    CreditCardAccountStore.shared.removeProfile(for: account.id)
+                                    context.delete(account); try? context.save()
+                                }
+                            } label: { Label("Delete", systemImage: "trash") }
+                            Button {
+                                account.isArchived = true; try? context.save()
+                            } label: { Label("Archive", systemImage: "archivebox") }
+                        }
                     }
                     ForEach(activeCreditCards) { card in
-                        rowCard { CreditCardRow(card: card, baseCurrency: baseCurrency) }
-                            .contentShape(Rectangle())
-                            .contextMenu {
-                                Button(role: .destructive) {
-                                    confirmDelete(card.name) { context.delete(card); try? context.save() }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
+                        Button { activeSheet = .creditCardDetail(card) } label: {
+                            rowCard { CreditCardRow(card: card, baseCurrency: baseCurrency) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { activeSheet = .creditCardDetail(card) } label: { Label("View", systemImage: "eye") }
+                            Button(role: .destructive) {
+                                confirmDelete(card.name) {
+                                    CreditCardAccountStore.shared.removeProfile(for: card.id)
+                                    context.delete(card); try? context.save()
+                                }
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
                     }
                 }
             }
@@ -602,15 +642,17 @@ struct AccountsView: View {
             } else {
                 VStack(spacing: FTSpacing.sm) {
                     ForEach(investments) { inv in
-                        rowCard { InvestmentRow(investment: inv, baseCurrency: baseCurrency) }
-                            .contentShape(Rectangle())
-                            .onTapGesture { editingInvestment = inv }
-                            .contextMenu {
-                                Button { editingInvestment = inv } label: { Label("Edit", systemImage: "pencil") }
-                                Button(role: .destructive) {
-                                    confirmDelete(inv.name) { context.delete(inv); try? context.save() }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
+                        Button { activeSheet = .editInvestment(inv) } label: {
+                            rowCard { InvestmentRow(investment: inv, baseCurrency: baseCurrency) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { activeSheet = .editInvestment(inv) } label: { Label("Edit", systemImage: "pencil") }
+                            Button(role: .destructive) {
+                                confirmDelete(inv.name) { context.delete(inv); try? context.save() }
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
                     }
                 }
             }
@@ -626,15 +668,17 @@ struct AccountsView: View {
             } else {
                 VStack(spacing: FTSpacing.sm) {
                     ForEach(cryptoHoldings) { holding in
-                        rowCard { CryptoRow(holding: holding, baseCurrency: baseCurrency) }
-                            .contentShape(Rectangle())
-                            .onTapGesture { editingCrypto = holding }
-                            .contextMenu {
-                                Button { editingCrypto = holding } label: { Label("Edit", systemImage: "pencil") }
-                                Button(role: .destructive) {
-                                    confirmDelete(holding.name) { context.delete(holding); try? context.save() }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
+                        Button { activeSheet = .editCrypto(holding) } label: {
+                            rowCard { CryptoRow(holding: holding, baseCurrency: baseCurrency) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { activeSheet = .editCrypto(holding) } label: { Label("Edit", systemImage: "pencil") }
+                            Button(role: .destructive) {
+                                confirmDelete(holding.name) { context.delete(holding); try? context.save() }
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
                     }
                 }
             }
@@ -650,43 +694,49 @@ struct AccountsView: View {
             } else {
                 VStack(spacing: FTSpacing.sm) {
                     ForEach(activeGoldHoldings) { holding in
-                        rowCard { GoldHoldingRow(holding: holding, baseCurrency: baseCurrency) }
-                            .contentShape(Rectangle())
-                            .onTapGesture { editingGold = holding }
-                            .contextMenu {
-                                Button { editingGold = holding } label: { Label("Edit", systemImage: "pencil") }
-                                Button {
-                                    holding.isArchived = true; try? context.save()
-                                } label: { Label("Archive", systemImage: "archivebox") }
-                                Button(role: .destructive) {
-                                    confirmDelete(holding.name) { context.delete(holding); try? context.save() }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
+                        Button { activeSheet = .editGold(holding) } label: {
+                            rowCard { GoldHoldingRow(holding: holding, baseCurrency: baseCurrency) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { activeSheet = .editGold(holding) } label: { Label("Edit", systemImage: "pencil") }
+                            Button {
+                                holding.isArchived = true; try? context.save()
+                            } label: { Label("Archive", systemImage: "archivebox") }
+                            Button(role: .destructive) {
+                                confirmDelete(holding.name) { context.delete(holding); try? context.save() }
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
                     }
                     ForEach(activeGiftCards) { card in
-                        rowCard { GiftCardRow(card: card, baseCurrency: baseCurrency) }
-                            .contentShape(Rectangle())
-                            .onTapGesture { editingGiftCard = card }
-                            .contextMenu {
-                                Button { editingGiftCard = card } label: { Label("Edit", systemImage: "pencil") }
-                                Button {
-                                    card.isUsedUp = true; try? context.save()
-                                } label: { Label("Mark Used", systemImage: "checkmark.circle") }
-                                Button(role: .destructive) {
-                                    confirmDelete(card.merchant) { context.delete(card); try? context.save() }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
+                        Button { activeSheet = .editGiftCard(card) } label: {
+                            rowCard { GiftCardRow(card: card, baseCurrency: baseCurrency) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { activeSheet = .editGiftCard(card) } label: { Label("Edit", systemImage: "pencil") }
+                            Button {
+                                card.isUsedUp = true; try? context.save()
+                            } label: { Label("Mark Used", systemImage: "checkmark.circle") }
+                            Button(role: .destructive) {
+                                confirmDelete(card.merchant) { context.delete(card); try? context.save() }
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
                     }
                     ForEach(activeLoyaltyPrograms) { program in
-                        rowCard { LoyaltyProgramRow(program: program, baseCurrency: baseCurrency) }
-                            .contentShape(Rectangle())
-                            .onTapGesture { editingLoyalty = program }
-                            .contextMenu {
-                                Button { editingLoyalty = program } label: { Label("Edit", systemImage: "pencil") }
-                                Button(role: .destructive) {
-                                    confirmDelete(program.name) { context.delete(program); try? context.save() }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
+                        Button { activeSheet = .editLoyalty(program) } label: {
+                            rowCard { LoyaltyProgramRow(program: program, baseCurrency: baseCurrency) }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { activeSheet = .editLoyalty(program) } label: { Label("Edit", systemImage: "pencil") }
+                            Button(role: .destructive) {
+                                confirmDelete(program.name) { context.delete(program); try? context.save() }
+                            } label: { Label("Delete", systemImage: "trash") }
+                        }
                     }
                 }
             }
@@ -700,26 +750,26 @@ struct AccountsView: View {
         switch tab {
         case 0:
             Menu {
-                Button { showingAddAccount = true } label: {
+                Button { activeSheet = .addAccount } label: {
                     Label("Bank / Cash Account", systemImage: "building.columns")
                 }
-                Button { showingAddCreditCard = true } label: {
+                Button { activeSheet = .addCreditCardAccount } label: {
                     Label("Credit Card", systemImage: "creditcard")
                 }
             } label: { addRowLabel("Add Account") }
         case 1:
-            Button { showingAddInvestment = true } label: { addRowLabel("Add Investment") }
+            Button { activeSheet = .addInvestment } label: { addRowLabel("Add Investment") }
         case 2:
-            Button { showingAddCrypto = true } label: { addRowLabel("Add Crypto Asset") }
+            Button { activeSheet = .addCrypto } label: { addRowLabel("Add Crypto Asset") }
         default:
             Menu {
-                Button { showingAddGold = true } label: {
+                Button { activeSheet = .addGold } label: {
                     Label("Precious Metal", systemImage: "circle.hexagongrid.fill")
                 }
-                Button { showingAddGiftCard = true } label: {
+                Button { activeSheet = .addGiftCard } label: {
                     Label("Gift Card", systemImage: "gift")
                 }
-                Button { showingAddLoyalty = true } label: {
+                Button { activeSheet = .addLoyalty } label: {
                     Label("Loyalty Program", systemImage: "star.circle")
                 }
             } label: { addRowLabel("Add Asset") }
@@ -875,27 +925,77 @@ struct AccountRow: View {
 
 struct CreditCardRow: View {
     let card: CreditCard; let baseCurrency: String
+    private let ccStore = CreditCardAccountStore.shared
+
     var body: some View {
-        HStack(spacing: FTSpacing.md) {
-            FTIconTile(symbol: "creditcard.fill", tint: Color.fromString(card.color))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(card.name).font(.ftBody).foregroundStyle(FTColor.textPrimary)
-                HStack {
-                    Text(card.bankName).font(.ftCaption).foregroundStyle(FTColor.textSecondary)
-                    if card.isPaymentDueSoon { BadgeView(text: "Due Soon", color: FTColor.expense) }
+        let profile = ccStore.profile(for: card.id)
+        let metrics = ccStore.metrics(for: card)
+        let barColor: Color = metrics.utilization > 0.75
+            ? FTColor.expense
+            : metrics.utilization > 0.45 ? FTColor.gold : FTColor.accent
+        let subtitle: String = {
+            if !card.last4Digits.isEmpty {
+                return "\(card.bankName) · ••\(card.last4Digits.suffix(4))"
+            }
+            return card.bankName
+        }()
+        let dueDate = profile.latestStatement?.paymentDueDate ?? card.dueDate
+        let days = Calendar.current.dateComponents(
+            [.day],
+            from: Calendar.current.startOfDay(for: Date()),
+            to: Calendar.current.startOfDay(for: dueDate)
+        ).day ?? 0
+
+        VStack(alignment: .leading, spacing: FTSpacing.sm) {
+            HStack(spacing: FTSpacing.md) {
+                FTIconTile(symbol: "creditcard.fill", tint: Color.fromString(card.color))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(card.name).font(.ftBodySemibold).foregroundStyle(FTColor.textPrimary).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(subtitle).font(.ftCaption).foregroundStyle(FTColor.textSecondary).lineLimit(1)
+                        let dueText = days < 0 ? "Overdue \(abs(days))d" : (days == 0 ? "Due today" : "Due in \(days)d")
+                        let dueColor = days <= 5 ? FTColor.expense : FTColor.gold
+                        BadgeView(text: dueText, color: dueColor)
+                    }
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(metrics.totalOutstanding.formatted(as: card.currency))
+                        .font(.ftBodySemibold)
+                        .foregroundStyle(metrics.totalOutstanding > 0 ? FTColor.expense : FTColor.income)
+                    Text("Outstanding")
+                        .font(.ftCaption)
+                        .foregroundStyle(FTColor.textMuted)
                 }
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(card.outstandingBalance.formatted(as: card.currency))
-                    .font(.ftBodySemibold).foregroundStyle(FTColor.expense)
-                Text("\(Int(card.utilizationRate * 100))% used")
-                    .font(.ftCaption)
-                    .foregroundStyle(card.utilizationRate > 0.7 ? FTColor.expense : FTColor.textSecondary)
+
+            if metrics.creditLimit > 0 {
+                VStack(spacing: 5) {
+                    FTProgressBar(
+                        value: metrics.utilization,
+                        color: barColor,
+                        height: 7,
+                        accessibilityTitle: "Credit utilization"
+                    )
+                    HStack {
+                        HStack(spacing: 4) {
+                            Text("Available")
+                                .font(.ftCaption)
+                                .foregroundStyle(FTColor.textSecondary)
+                            Text(metrics.availableBalance.formatted(as: card.currency))
+                                .font(.ftCaption.weight(.semibold))
+                                .foregroundStyle(FTColor.income)
+                        }
+                        Spacer()
+                        Text("Limit \(metrics.creditLimit.formatted(as: card.currency))")
+                            .font(.ftCaption)
+                            .foregroundStyle(FTColor.textSecondary)
+                    }
+                }
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(card.name), credit card, outstanding \(card.outstandingBalance.formatted(as: card.currency)), \(Int(card.utilizationRate * 100)) percent utilized\(card.isPaymentDueSoon ? ", payment due soon" : "")")
+        .accessibilityLabel("\(card.name), credit card, total outstanding \(metrics.totalOutstanding.formatted(as: card.currency)), available \(metrics.availableBalance.formatted(as: card.currency)), credit limit \(metrics.creditLimit.formatted(as: card.currency))")
     }
 }
 

@@ -29,11 +29,25 @@ struct CreditCardAccountDetailView: View {
     @State private var txSearch = ""
     @State private var showAllTransactions = false
 
-    @State private var showingEdit = false
-    @State private var showingStatementSheet = false
-    @State private var showingPaymentSheet = false
-    @State private var selectedTransaction: Transaction? = nil
-    @State private var eppTargetTransaction: Transaction? = nil
+    @State private var activeSheet: ActiveSheet? = nil
+
+    private enum ActiveSheet: Identifiable {
+        case edit
+        case statement
+        case payment
+        case installment(Transaction)
+        case transaction(Transaction)
+
+        var id: String {
+            switch self {
+            case .edit:                return "edit"
+            case .statement:           return "statement"
+            case .payment:             return "payment"
+            case .installment(let tx): return "epp-\(tx.id.uuidString)"
+            case .transaction(let tx): return "tx-\(tx.id.uuidString)"
+            }
+        }
+    }
 
     enum CardTxFilter: String, CaseIterable {
         case all          = "All"
@@ -135,23 +149,22 @@ struct CreditCardAccountDetailView: View {
                     Button("Close") { dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Edit") { showingEdit = true }
+                    Button("Edit") { activeSheet = .edit }
                 }
             }
-            .sheet(isPresented: $showingEdit) {
-                AddAccountView(editingAccount: account)
-            }
-            .sheet(isPresented: $showingStatementSheet) {
-                CreditCardStatementSheet(account: account)
-            }
-            .sheet(isPresented: $showingPaymentSheet) {
-                CreditCardPaymentSheet(account: account, metrics: metrics)
-            }
-            .sheet(item: $eppTargetTransaction) { tx in
-                CreditCardInstallmentSheet(account: account, transaction: tx)
-            }
-            .sheet(item: $selectedTransaction) { tx in
-                TransactionDetailView(transaction: tx)
+            .sheet(item: $activeSheet) { sheet in
+                switch sheet {
+                case .edit:
+                    AddAccountView(editingAccount: account)
+                case .statement:
+                    CreditCardStatementSheet(account: account)
+                case .payment:
+                    CreditCardPaymentSheet(account: account, metrics: metrics)
+                case .installment(let tx):
+                    CreditCardInstallmentSheet(account: account, transaction: tx)
+                case .transaction(let tx):
+                    TransactionDetailView(transaction: tx)
+                }
             }
             .dismissKeyboardOnTap()
         }
@@ -224,7 +237,7 @@ struct CreditCardAccountDetailView: View {
                 )
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    if m.creditLimit <= 0 { showingEdit = true }
+                    if m.creditLimit <= 0 { activeSheet = .edit }
                 }
             }
 
@@ -283,7 +296,7 @@ struct CreditCardAccountDetailView: View {
 
     private var actionRow: some View {
         HStack(spacing: FTSpacing.md) {
-            Button { showingStatementSheet = true } label: {
+            Button { activeSheet = .statement } label: {
                 Label("Import Statement", systemImage: "doc.text.fill")
                     .font(.ftCallout.weight(.bold))
                     .foregroundStyle(.white)
@@ -293,7 +306,7 @@ struct CreditCardAccountDetailView: View {
             }
             .buttonStyle(.plain)
 
-            Button { showingPaymentSheet = true } label: {
+            Button { activeSheet = .payment } label: {
                 Label("Pay Card", systemImage: "checkmark.circle.fill")
                     .font(.ftCallout.weight(.bold))
                     .foregroundStyle(FTColor.textPrimary)
@@ -395,7 +408,7 @@ struct CreditCardAccountDetailView: View {
                         .foregroundStyle(FTColor.textSecondary)
                 }
                 Spacer()
-                Button("Update") { showingStatementSheet = true }
+                Button("Update") { activeSheet = .statement }
                     .font(.ftCallout)
                     .foregroundStyle(FTColor.accent)
             }
@@ -493,7 +506,7 @@ struct CreditCardAccountDetailView: View {
                 .font(.ftCaption)
                 .foregroundStyle(FTColor.textSecondary)
                 .multilineTextAlignment(.center)
-            Button { showingStatementSheet = true } label: {
+            Button { activeSheet = .statement } label: {
                 Text("Import or Enter Statement")
             }
             .buttonStyle(.ftPrimary)
@@ -593,7 +606,7 @@ struct CreditCardAccountDetailView: View {
         let billedTag = profile.latestStatement == nil ? "" : (isBilled(tx) ? " · Billed" : " · Unbilled")
 
         return VStack(alignment: .leading, spacing: FTSpacing.sm) {
-            Button { selectedTransaction = tx } label: {
+            Button { activeSheet = .transaction(tx) } label: {
                 HStack(spacing: FTSpacing.md) {
                     FTIconTile(symbol: isPayment ? "checkmark.circle.fill" : tx.category.icon, tint: tint)
                     VStack(alignment: .leading, spacing: 3) {
@@ -633,7 +646,7 @@ struct CreditCardAccountDetailView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         Spacer()
-                        Button { eppTargetTransaction = tx } label: {
+                        Button { activeSheet = .installment(tx) } label: {
                             Text("Manage")
                                 .font(.ftCaption.weight(.semibold))
                                 .foregroundStyle(FTColor.textPrimary)
@@ -647,7 +660,7 @@ struct CreditCardAccountDetailView: View {
                             .font(.ftCaption)
                             .foregroundStyle(FTColor.textMuted)
                         Spacer()
-                        Button { eppTargetTransaction = tx } label: {
+                        Button { activeSheet = .installment(tx) } label: {
                             Label("Easy Installment", systemImage: "calendar.badge.plus")
                                 .font(.ftCaption.weight(.semibold))
                                 .foregroundStyle(FTColor.accent)
@@ -722,7 +735,7 @@ struct CreditCardAccountDetailView: View {
                         .foregroundStyle(FTColor.textSecondary)
                 }
                 Spacer()
-                Button("Edit") { eppTargetTransaction = tx }
+                Button("Edit") { activeSheet = .installment(tx) }
                     .font(.ftCallout)
                     .foregroundStyle(FTColor.accent)
             }
@@ -809,7 +822,24 @@ struct CreditCardAccountDetailView: View {
 
 struct CreditCardStatementSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let account: Account
+    let cardId: UUID
+    let cardName: String
+    let currency: String
+    var onSaved: ((CreditCardStatementDetails) -> Void)? = nil
+
+    init(account: Account) {
+        self.cardId = account.id
+        self.cardName = account.name
+        self.currency = account.currency
+        self.onSaved = nil
+    }
+
+    init(cardId: UUID, cardName: String, currency: String, onSaved: ((CreditCardStatementDetails) -> Void)? = nil) {
+        self.cardId = cardId
+        self.cardName = cardName
+        self.currency = currency
+        self.onSaved = onSaved
+    }
 
     @State private var mode = 0   // 0 = PDF File, 1 = Paste Text, 2 = Manual
     @State private var showingFileImporter = false
@@ -980,7 +1010,7 @@ struct CreditCardStatementSheet: View {
                 .font(.ftBody)
                 .foregroundStyle(FTColor.textSecondary)
             Spacer()
-            Text(account.currency)
+            Text(currency)
                 .font(.ftCaption)
                 .foregroundStyle(FTColor.textMuted)
             AmountTextField("0.00", text: text, font: .ftBodySemibold)
@@ -991,7 +1021,7 @@ struct CreditCardStatementSheet: View {
     }
 
     private func loadExisting() {
-        guard let stmt = ccStore.profile(for: account.id).latestStatement else { return }
+        guard let stmt = ccStore.profile(for: cardId).latestStatement else { return }
         statementDate = stmt.statementDate
         paymentDueDate = stmt.paymentDueDate
         sourceLabel = stmt.sourceLabel
@@ -1060,15 +1090,16 @@ struct CreditCardStatementSheet: View {
             minimumAmountDue: minDue,
             sourceLabel: finalSource
         )
-        ccStore.applyStatement(details, for: account.id)
+        ccStore.applyStatement(details, for: cardId)
+        onSaved?(details)
 
         if minDue > 0 {
             NotificationService.shared.scheduleCreditCardReminder(
-                cardName: account.name,
+                cardName: cardName,
                 dueDate: paymentDueDate,
                 minimumPayment: minDue,
-                currency: account.currency,
-                id: account.id.uuidString
+                currency: currency,
+                id: cardId.uuidString
             )
         }
         didSubmit = true
@@ -1080,8 +1111,18 @@ struct CreditCardStatementSheet: View {
 
 struct CreditCardInstallmentSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let account: Account
+    let cardId: UUID
     let transaction: Transaction
+
+    init(account: Account, transaction: Transaction) {
+        self.cardId = account.id
+        self.transaction = transaction
+    }
+
+    init(cardId: UUID, transaction: Transaction) {
+        self.cardId = cardId
+        self.transaction = transaction
+    }
 
     @State private var months: Int = 6
     @State private var customMonthsText = "6"
@@ -1096,7 +1137,7 @@ struct CreditCardInstallmentSheet: View {
     private let tenurePresets = [3, 6, 9, 12, 18, 24, 36]
 
     private var isExisting: Bool {
-        ccStore.installmentPlan(for: transaction.id, accountId: account.id) != nil
+        ccStore.installmentPlan(for: transaction.id, accountId: cardId) != nil
     }
 
     private var oneTimeFeePercent: Double {
@@ -1159,7 +1200,7 @@ struct CreditCardInstallmentSheet: View {
                 titleVisibility: .visible
             ) {
                 Button("Remove Plan", role: .destructive) {
-                    ccStore.removeInstallmentPlan(for: transaction.id, accountId: account.id)
+                    ccStore.removeInstallmentPlan(for: transaction.id, accountId: cardId)
                     dismiss()
                 }
                 Button("Cancel", role: .cancel) {}
@@ -1405,7 +1446,7 @@ struct CreditCardInstallmentSheet: View {
     }
 
     private func loadExisting() {
-        guard let existing = ccStore.installmentPlan(for: transaction.id, accountId: account.id) else { return }
+        guard let existing = ccStore.installmentPlan(for: transaction.id, accountId: cardId) else { return }
         months = existing.months
         customMonthsText = "\(existing.months)"
         paidMonths = existing.paidMonths
@@ -1416,7 +1457,7 @@ struct CreditCardInstallmentSheet: View {
 
     private func savePlan() {
         guard !didSubmit else { return }
-        ccStore.setInstallmentPlan(previewPlan, for: account.id)
+        ccStore.setInstallmentPlan(previewPlan, for: cardId)
         didSubmit = true
         dismiss()
     }
